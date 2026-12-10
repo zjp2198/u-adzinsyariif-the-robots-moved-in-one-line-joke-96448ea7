@@ -6,6 +6,11 @@ everyday life: the thermostat refuses a simple request for more heat
 and answers with a budget spreadsheet, a sweater recommendation, and
 a link to couples therapy -- the household appliance mediating the
 relationship is the fresh turn.
+
+Pipeline: validate the entry against the gate, write it to
+entry.txt under the output directory, read it back to confirm the
+round trip, then report the character count and sha256 digest.
+Any gate failure prints the reason to stderr and exits 1.
 """
 
 import hashlib
@@ -22,16 +27,16 @@ OUTPUT_PATH = "/output/entry.txt"
 
 def validate(text):
     """Check the gate: UTF-8, 1-199 chars, one line, one sentence, ends with a period."""
-    if not text or not text.strip():
-        return "entry is empty or only whitespace"
-    if "\n" in text or "\r" in text:
-        return "entry must be a single line"
-    if not 1 <= len(text) <= 199:
-        return "entry must be 1-199 characters"
-    if not text.endswith("."):
-        return "entry must end with a period"
-    if text.count(".") != 1:
-        return "entry must be exactly one sentence"
+    checks = [
+        (not text or not text.strip(), "entry is empty or only whitespace"),
+        ("\n" in text or "\r" in text, "entry must be a single line"),
+        (not 1 <= len(text) <= 199, "entry must be 1-199 characters"),
+        (not text.endswith("."), "entry must end with a period"),
+        (text.count(".") != 1, "entry must be exactly one sentence"),
+    ]
+    for failed, message in checks:
+        if failed:
+            return message
     try:
         text.encode("utf-8")
     except UnicodeEncodeError:
@@ -40,11 +45,15 @@ def validate(text):
 
 
 def write_entry(text, out_dir):
-    """Write the entry to entry.txt under out_dir and return its path."""
+    """Write the entry to entry.txt under out_dir and return its path.
+
+    Written as raw UTF-8 bytes so the file holds exactly the entry
+    text -- no trailing newline, no newline translation.
+    """
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "entry.txt")
-    with open(path, "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
+    with open(path, "wb") as handle:
+        handle.write(text.encode("utf-8"))
     return path
 
 
@@ -55,20 +64,29 @@ def verify_written(path, expected):
     return written == expected
 
 
+def resolve_out_dir():
+    """Pick the output directory: MAKEFUN_OUTPUT_DIR wins, else /output."""
+    return os.environ.get("MAKEFUN_OUTPUT_DIR", os.path.dirname(OUTPUT_PATH))
+
+
+def report_success(path, text):
+    """Print the write summary line and the entry itself."""
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    print(f"wrote {path}: {len(text)} characters, sha256 {digest}")
+    print(text)
+
+
 def main():
     """Validate the entry, then write it to /output/entry.txt."""
     error = validate(ENTRY)
     if error is not None:
         print(f"gate failed: {error}", file=sys.stderr)
         return 1
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", os.path.dirname(OUTPUT_PATH))
-    path = write_entry(ENTRY, out_dir)
+    path = write_entry(ENTRY, resolve_out_dir())
     if not verify_written(path, ENTRY):
         print("entry.txt round-trip mismatch", file=sys.stderr)
         return 1
-    digest = hashlib.sha256(ENTRY.encode("utf-8")).hexdigest()
-    print(f"wrote {path}: {len(ENTRY)} characters, sha256 {digest}")
-    print(ENTRY)
+    report_success(path, ENTRY)
     return 0
 
 
